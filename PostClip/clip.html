@@ -1,12 +1,195 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>收藏到 Notion</title>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>收藏到 Notion</title>
 <style>
-*{box-sizing:border-box}body{font:16px/1.5 system-ui,sans-serif;color:#18342c;background:#f4f6f3;margin:32px auto;padding:0 20px;max-width:640px}main{background:white;padding:28px;border-radius:14px}h1{font-size:25px;margin:0 0 20px}label,summary{display:block;margin:12px 0 5px}summary,button{cursor:pointer}input,select{padding:9px;width:100%;font:inherit}button{background:#205a48;color:white;border:0;border-radius:6px;padding:9px 16px;margin:12px 4px 0 0;font:inherit}button:disabled{opacity:.5}img{display:block;max-width:100%;max-height:260px;margin:12px auto}#source{overflow-wrap:anywhere;color:#54685e}details{border-top:1px solid #ccc;margin-top:20px}p{overflow-wrap:anywhere} [hidden]{display:none}
-</style><main><h1>收藏到 Notion</h1><p id="source"></p>
-<label for="title">标题</label><input id="title" maxlength="1800">
-<label for="choice">封面</label><select id="choice"></select><img id="preview" hidden alt="所选封面" referrerpolicy="no-referrer">
-<label for="file">或选本地图片</label><input type="file" id="file" accept="image/jpeg,image/png,image/webp">
-<button id="save" disabled>保存到 Notion</button> <a id="result" hidden target="_blank" rel="noopener">打开卡片</a>
-<p id="status" role="status"></p>
-<details id="settings"><summary>绑定 Notion 数据库</summary><p>首次使用请填写你自己的 Notion 集成令牌和数据源 ID。<a href="安装与使用.html" target="_blank" rel="noopener">查看安装与绑定说明</a></p><label for="token">内部集成令牌</label><input type="password" id="token" autocomplete="off">
-<label for="ds">数据源 ID</label><input id="ds"><button id="bind">验证并绑定</button><button id="forget">解除绑定</button><p id="binding"></p></details>
-</main><script src="clip.js"></script></html>
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body {
+    --green: #205a48;
+    --line: #dce4df;
+    --gutter: clamp(18px, 3vw, 32px);
+    margin: 0 auto;
+    padding: clamp(12px, 4vh, 48px) 20px;
+    max-width: 1000px;
+    color: #18342c;
+    background: #f4f6f3;
+    font: 15px/1.5 system-ui, sans-serif;
+  }
+  main {
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    box-shadow: 0 6px 24px #18342c08;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    background: white;
+    border-radius: 16px 16px 0 0;
+    padding: 22px var(--gutter);
+  }
+  .heading { min-width: 0 }
+  h1 { font-size: 23px; line-height: 1.35; margin: 0 0 4px; letter-spacing: -.02em }
+  p { overflow-wrap: anywhere }
+  #source, #filename {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin: 0;
+    color: #61736b;
+    font-size: 14px;
+  }
+  button, #result {
+    display: inline-block;
+    background: var(--green);
+    border: 0;
+    border-radius: 8px;
+    color: white;
+    font: inherit;
+    font-weight: 550;
+    text-decoration: none;
+    padding: 10px 18px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  button:hover, #result:hover { background: #174535 }
+  button:disabled { opacity: .5; cursor: default }
+  header:has(#result:not([hidden])) #save, #status:empty { display: none }
+  #status { margin: 0 var(--gutter) 12px; font-size: 14px }
+  .editor {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 24px;
+    margin: 0 var(--gutter);
+    --panel: clamp(130px, calc(100dvh - 350px), 348px);
+  }
+  .field-label, .preview-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-weight: 550;
+    margin: 0 0 6px;
+    min-height: 23px;
+  }
+  .secondary { margin-top: 16px }
+  input:not([type=file]), select, textarea {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: 42px;
+    padding: 8px 11px;
+    border: 1px solid #bac9c1;
+    border-radius: 8px;
+    background: white;
+    color: inherit;
+    font: inherit;
+  }
+  textarea::placeholder { color: #75847d }
+  :focus-visible, .upload:focus-within { outline: 2px solid var(--green); outline-offset: 2px }
+  #notes, .preview { height: var(--panel) }
+  #notes { resize: none; line-height: 1.7; padding: 11px 13px }
+  .preview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    place-items: center;
+    background: #f4f6f3;
+    border-radius: 8px;
+    overflow: hidden;
+    color: #61736b;
+    font-size: 14px;
+  }
+  #preview { width: 100%; height: var(--panel); object-fit: contain }
+  #preview:not([hidden]) + span { display: none }
+  .upload {
+    position: relative;
+    flex: none;
+    color: var(--green);
+    font-size: 14px;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .upload:hover { text-decoration: underline }
+  #file { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
+  #file::file-selector-button { cursor: pointer }
+  details { margin: 22px var(--gutter) 0; border-top: 1px solid var(--line); padding: 15px 0; font-size: 14px }
+  summary { cursor: pointer; color: #51665b; width: fit-content }
+  details a { color: var(--green) }
+  details .field-label { margin-top: 12px }
+  details button { margin: 14px 6px 0 0 }
+  #forget { background: #edf2ef; color: var(--green) }
+  #binding { margin-bottom: 0 }
+  @media (max-width: 680px) {
+    body { padding: 10px }
+    header { gap: 8px; padding-block: 16px }
+    h1 { font-size: 19px }
+    button, #result { font-size: 14px; padding: 9px 12px }
+    .editor { grid-template-columns: minmax(0, 1fr); gap: 14px }
+    #notes { height: clamp(74px, calc(44dvh - 200px), 230px) }
+    .preview, #preview { height: clamp(86px, calc(56dvh - 234px), 280px) }
+    .secondary { margin-top: 10px }
+    details { margin-top: 14px; padding-block: 12px }
+  }
+  @media (max-height: 560px) {
+    body { padding-block: 6px }
+    header { padding-block: 10px }
+    details { margin-top: 10px; padding-block: 8px }
+    .editor { --panel: clamp(84px, calc(100dvh - 282px), 260px) }
+    .secondary { margin-top: 8px }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="heading">
+      <h1>收藏到 Notion</h1>
+      <p id="source"></p>
+    </div>
+    <button id="save" disabled>保存到 Notion</button>
+    <a id="result" hidden target="_blank" rel="noopener">打开卡片</a>
+  </header>
+  <p id="status" role="status"></p>
+  <div class="editor">
+    <div>
+      <label class="field-label" for="title">标题</label>
+      <input id="title" maxlength="1800">
+      <label class="field-label secondary" for="notes">topic &amp; 备注</label>
+      <textarea id="notes" placeholder="写下这条帖子的主题、亮点或你的分析（选填）"></textarea>
+    </div>
+    <div>
+      <label class="field-label" for="choice">封面</label>
+      <select id="choice"></select>
+      <div class="preview-label secondary">
+        <span id="filename">预览</span>
+        <label class="upload">选择本地图片<input type="file" id="file" accept="image/jpeg,image/png,image/webp"></label>
+      </div>
+      <div class="preview">
+        <img id="preview" hidden alt="所选封面" referrerpolicy="no-referrer">
+        <span>暂无封面</span>
+      </div>
+    </div>
+  </div>
+  <details id="settings">
+    <summary>绑定 Notion 数据库</summary>
+    <p>首次使用请填写你自己的 Notion 集成令牌和数据源 ID。<a href="安装与使用.html" target="_blank" rel="noopener">查看安装与绑定说明</a></p>
+    <label class="field-label" for="token">内部集成令牌</label>
+    <input type="password" id="token" autocomplete="off">
+    <label class="field-label" for="ds">数据源 ID</label>
+    <input id="ds">
+    <button id="bind">验证并绑定</button>
+    <button id="forget">解除绑定</button>
+    <p id="binding"></p>
+  </details>
+</main>
+<script src="clip.js"></script>
+</body>
+</html>

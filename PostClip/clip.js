@@ -1,5 +1,6 @@
 const el = id => document.getElementById(id);
 const key = location.hash.slice(1);
+const notesProperty = 'topic & 备注';
 let draft, config, localURL, saving = false;
 
 function defaultTitle(draft) {
@@ -32,15 +33,22 @@ async function api(c,path,method='GET',body) {
   }
   const response=await fetch('https://api.notion.com/v1'+path,{method,headers,body,redirect:'error'});
   const data=await response.json();
-  if(!response.ok) throw Error('Notion '+response.status+' · '+(data.message||'请求失败'));
+  if(!response.ok) {
+    if(path==='/pages' && response.status===400 && data.message?.includes(notesProperty))
+      throw Error('保存失败，请确认绑定的数据库中有名为「topic & 备注」的文本列。');
+    throw Error('Notion '+response.status+' · '+(data.message||'请求失败'));
+  }
   return data;
 }
 function update(){
+  el('notes').readOnly=saving || !!draft?.saved;
   el('save').disabled=saving || !(config && draft?.url && !draft.saved && (el('file').files[0]||el('choice').value));
 }
 function preview(){
   if(localURL) URL.revokeObjectURL(localURL);
   const file=el('file').files[0];
+  el('filename').textContent=file?.name || '预览';
+  el('filename').title=file?.name || '';
   localURL=file ? URL.createObjectURL(file) : '';
   const url=localURL||el('choice').value;
   el('preview').hidden=!url;
@@ -70,9 +78,27 @@ el('bind').onclick=async()=>{
   }catch(e){el('binding').textContent=e.message;}
 };
 el('forget').onclick=async()=>{await chrome.storage.local.remove('config');config=null;el('token').value='';el('ds').value='';el('binding').textContent='已解除绑定';update();};
+function noteProperties(notes) {
+  if (!notes.trim()) return {};
+  // Keep each Notion text segment within 2000 UTF-16 units without splitting emoji.
+  const rich_text = [];
+  let content = '';
+  for (const char of notes) {
+    if (content.length + char.length > 2000) {
+      rich_text.push({type:'text', text:{content}});
+      content = '';
+    }
+    content += char;
+  }
+  rich_text.push({type:'text', text:{content}});
+  if (rich_text.length > 100) throw Error('备注过长，请缩短后再保存。');
+  return {[notesProperty]:{rich_text}};
+}
 async function save(){
   const c=config,title=el('title').value.trim();
   if(!title) throw Error('请填写标题。');
+  const notes=el('notes').value;
+  const properties=noteProperties(notes);
   let blob=el('file').files[0];
   if(!blob && draft.frame && el('choice').value===draft.frame) {
     blob=await (await fetch(draft.frame)).blob();
@@ -94,8 +120,10 @@ async function save(){
   if(sent.status!=='uploaded')throw Error('图片尚未上传完成。');
   const page=await api(c,'/pages','POST',{parent:{type:'data_source_id',data_source_id:c.id},properties:{
     [c.title]:{title:[{text:{content:title}}]},[c.link]:{url:draft.url},
-    [c.image]:{files:[{name:filename,type:'file_upload',file_upload:{id:upload.id}}]}
+    [c.image]:{files:[{name:filename,type:'file_upload',file_upload:{id:upload.id}}]},
+    ...properties
   }});
+  draft.notes=notes;
   draft.saved=page.url;
   showSaved();
   await chrome.storage.session.set({[key]:draft});
@@ -103,7 +131,7 @@ async function save(){
 function showSaved(){el('status').textContent='已保存到 Notion';el('result').href=draft.saved;el('result').hidden=false;}
 el('save').onclick=async()=>{
   if(saving || draft?.saved) return;
-  saving=true;el('save').disabled=true;el('status').textContent='正在保存…';
+  saving=true;update();el('status').textContent='正在保存…';
   try{await save();}catch(e){el('status').textContent=e.message;}finally{saving=false;update();}
 };
 async function init(){
@@ -112,7 +140,8 @@ async function init(){
   el('settings').open=!config;
   if(config){el('ds').value=config.id;el('binding').textContent='已绑定 '+config.name;}
   if(!draft?.url){el('status').textContent=draft?.error||'请回到原网页重新点扩展。';return;}
-  el('source').textContent=draft.url;el('title').value=defaultTitle(draft).slice(0,1800);
+  el('source').textContent=el('source').title=draft.url;el('title').value=defaultTitle(draft).slice(0,1800);
+  el('notes').value=draft.notes||'';
   if(draft.frame) el('choice').add(new Option('当前可见画面（截图）',draft.frame));
   draft.urls.forEach((url,i)=>el('choice').add(new Option(draft.reel ? 'Instagram Reel 封面' : '候选图片 '+(i+1),url)));
   if(!draft.frame && !draft.urls.length)el('status').textContent=draft.reel
