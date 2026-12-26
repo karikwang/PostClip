@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>收藏到 Notion</title>
+<title>PostClip · 收藏</title>
 <style>
   * { box-sizing: border-box }
   [hidden] { display: none !important }
@@ -47,7 +47,7 @@
     color: #61736b;
     font-size: 14px;
   }
-  button, #result {
+  button, #result, #fResult {
     display: inline-block;
     background: var(--green);
     border: 0;
@@ -60,9 +60,9 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  button:hover, #result:hover { background: #174535 }
+  button:hover, #result:hover, #fResult:hover { background: #174535 }
   button:disabled { opacity: .5; cursor: default }
-  header:has(#result:not([hidden])) #save, #status:empty { display: none }
+  #status:empty { display: none }
   #status { margin: 0 var(--gutter) 12px; font-size: 14px }
   .editor {
     display: grid;
@@ -127,11 +127,21 @@
   details button { margin: 14px 6px 0 0 }
   #forget { background: #edf2ef; color: var(--green) }
   #binding { margin-bottom: 0 }
+  #binding, #status { white-space: pre-line; overflow-wrap: anywhere }
+  header { flex-wrap: wrap; gap: 10px }
+  .heading { flex: 1 1 160px }
+  #fResult { background: #365d95 }
+  .group { display:grid; grid-template-columns:1fr 1fr; gap:0 12px }
+  .group p, .wide { grid-column: 1/-1 }
+  .group p { margin: 14px 0 0; font-weight: 600 }
+  .group label { display:block; margin:8px 0 0; min-width:0 }
+  .group input { margin-top:4px }
+  @media(max-width:600px){ .group {grid-template-columns:1fr} }
   @media (max-width: 680px) {
     body { padding: 10px }
     header { gap: 8px; padding-block: 16px }
     h1 { font-size: 19px }
-    button, #result { font-size: 14px; padding: 9px 12px }
+    button, #result, #fResult { font-size: 14px; padding: 9px 12px }
     .editor { grid-template-columns: minmax(0, 1fr); gap: 14px }
     #notes { height: clamp(74px, calc(44dvh - 200px), 230px) }
     .preview, #preview { height: clamp(86px, calc(56dvh - 234px), 280px) }
@@ -151,11 +161,12 @@
 <main>
   <header>
     <div class="heading">
-      <h1>收藏到 Notion</h1>
+      <h1 id="heading">收藏帖子</h1>
       <p id="source"></p>
     </div>
-    <button id="save" disabled>保存到 Notion</button>
+    <button id="save" disabled>保存</button>
     <a id="result" hidden target="_blank" rel="noopener">打开卡片</a>
+    <a id="fResult" hidden target="_blank" rel="noopener noreferrer">打开飞书</a>
   </header>
   <p id="status" role="status"></p>
   <div class="editor">
@@ -179,17 +190,31 @@
     </div>
   </div>
   <details id="settings">
-    <summary>绑定 Notion 数据库</summary>
-    <p>首次使用请填写你自己的 Notion 集成令牌和数据源 ID。<a href="安装与使用.html" target="_blank" rel="noopener">查看安装与绑定说明</a></p>
-    <label class="field-label" for="token">内部集成令牌</label>
-    <input type="password" id="token" autocomplete="off">
-    <label class="field-label" for="ds">数据源 ID</label>
-    <input id="ds">
-    <button id="bind">验证并绑定</button>
-    <button id="forget">解除绑定</button>
-    <p id="binding"></p>
+    <summary id="summary">保存位置与绑定</summary>
+    <p>只需在首次使用或切换保存位置时设置。<a href="安装与使用.html" target="_blank" rel="noopener">查看绑定说明</a></p>
+    <label class="field-label" for="mode">保存到</label>
+    <select id="mode">
+      <option value="notion">仅 Notion</option>
+      <option value="feishu">仅飞书多维表格</option>
+      <option value="both">同时保存到 Notion 和飞书</option>
+    </select>
+    <div id="notionGroup" class="group">
+      <p>Notion</p>
+      <label>数据源 ID<input id="ds" autocomplete="off"></label>
+      <label>内部集成令牌<input type="password" id="token" autocomplete="off"></label>
+    </div>
+    <div id="feishuGroup" class="group" hidden>
+      <p>飞书多维表格</p>
+      <label class="wide">数据表网址<input id="address" placeholder="https://…feishu.cn/base/…?table=tbl…" autocomplete="off"></label>
+      <label>App ID<input id="appId" autocomplete="off"></label>
+      <label>App Secret<input type="password" id="secret" autocomplete="off"></label>
+    </div>
+    <p id="binding" role="status"></p>
+    <button id="bind">验证并保存设置</button>
+    <button id="forget" hidden>清除本机绑定</button>
   </details>
 </main>
+<script src="targets.js"></script>
 <script src="clip.js"></script>
 </body>
 </html>

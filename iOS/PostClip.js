@@ -1,14 +1,173 @@
-// PostClip 0.4 · iPhone
+// PostClip 0.5 · iPhone
 // 从 Instagram 或 TikTok 的系统分享菜单运行。也可以把快捷指令输入传给 Scriptable。
 // 只读取你分享的公开帖子和对应的封面。无需在脚本内登录平台，不接入第三方解析服务。
-// 只在绑定和保存时访问 Notion，绑定信息保存在 Scriptable 钥匙串里。
-const KEY = 'PostClip.iOS.binding.v1';
+// 只在绑定和保存时访问所选的 Notion 或飞书服务，绑定信息保存在 Scriptable 钥匙串里。
+const KEY = 'PostClip.iOS.binding.v2';
+let mode=null, feishuConfig=null;
 let configData = null;
 const validID = value => typeof value==='string' && /^(?:[\da-f]{32}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i.test(value);
 const VERSION = '2026-03-11';
-const APP = 'PostClip 0.4';
+const APP = 'PostClip 0.5';
 const FILE = 'cover.jpg';
 const IG = 'https://www.instagram.com';
+
+// Shared by the browser extension and the single-file Scriptable build.
+const PC = (() => {
+  const modes = {notion:['notion'], feishu:['feishu'], both:['notion','feishu']};
+  const labels = {notion:'Notion',feishu:'飞书',both:'Notion 和飞书'};
+  const sourceKey='来源平台', noteKey='topic & 备注';
+  function platform(url) {
+    const hit=/^https?:\/\/(?:[a-z0-9-]+\.)*(instagram|tiktok)\.com(?::\d+)?(?:[/?#]|$)/i.exec(url);
+    return !hit ? '' : hit[1].toLowerCase()==='tiktok' ? 'TikTok' : 'Instagram';
+  }
+  function option(options,value) {
+    return (options||[]).find(x=>x.name?.toLowerCase()===value.toLowerCase());
+  }
+  // Never create new choices as a side effect of saving a post.
+  function source(field,url,warnings,notion) {
+    const value=platform(url);
+    if (!field || !value) return;
+    if (field.type===(notion?'rich_text':1)) return notion ? {rich_text:[{type:'text',text:{content:value}}]} : value;
+    if (field.type===(notion?'select':3)) {
+      const found=option(notion ? field.select?.options : field.property?.options,value);
+      if (found) return notion ? {select:found.id ? {id:found.id} : {name:found.name}} : found.name;
+      warnings.push('请先在「来源平台」添加单选项 '+value+'，本条该列留空。');
+    } else warnings.push('「来源平台」应为单选或文本，本条该列留空。');
+  }
+  function parseBase(input) {
+    const s=input.trim();
+    const url=/^https:\/\/((?:[a-z0-9-]+\.)*feishu\.cn)\/(base|wiki)\/([a-zA-Z0-9_-]+)\/?\?([^#\s]+)(?:#.*)?$/i.exec(s);
+    if (url) {
+      const table=/(?:^|&)table=(tbl[a-zA-Z0-9_-]+)(?:&|$)/.exec(url[4]);
+      if (table) {
+        const kind=url[2].toLowerCase();
+        return {[kind]:url[3],table:table[1],address:'https://'+url[1]+'/'+kind+'/'+url[3]+'?table='+table[1]};
+      }
+    }
+    const raw=/^([a-zA-Z0-9_-]+)[/\s]+(tbl[a-zA-Z0-9_-]+)$/.exec(s);
+    if (raw) return {base:raw[1],table:raw[2],address:raw[1]+'/'+raw[2]};
+    throw Error('请打开飞书多维表格的具体数据表，粘贴含 table=tbl… 的 /base/ 或 /wiki/ 网址。');
+  }
+  function baseConfig(input,id,secret) {
+    const target=parseBase(input);
+    if (!/^cli_[a-zA-Z0-9_-]+$/.test(id.trim()) || !secret.trim() || /\s/.test(secret.trim())) throw Error('请填写飞书自建应用的 App ID 和 App Secret。');
+    return {...target,appId:id.trim(),secret:secret.trim()};
+  }
+  function schema(items) {
+    function named(keys,types,fallback) {
+      const f=keys.map(k=>items.find(x=>x.field_name===k)).find(Boolean);
+      if (f) return types.includes(f.type) ? f : null;
+      if (!fallback) return;
+      const matches=items.filter(fallback);
+      return matches.length===1 ? matches[0] : null;
+    }
+    const title=named(['Username&标题','标题','名称'],[1],f=>f.is_primary&&f.type===1&&![noteKey,sourceKey].includes(f.field_name));
+    const link=named(['帖子链接','Instagram 链接','链接','URL'],[15,1],f=>f.type===15);
+    const cover=named(['封面图','封面'],[17],f=>f.type===17);
+    const note=named([noteKey,'备注'],[1]);
+    const src=items.find(f=>f.field_name===sourceKey);
+    const missing=[];
+    if (!title) missing.push('标题（文本）');
+    if (!link) missing.push('帖子链接（超链接）');
+    if (!cover) missing.push('封面图（附件）');
+    if (missing.length) throw Error('请检查飞书字段 '+missing.join('、')+'。');
+    const chosen=[title,link,cover,note,src].filter(Boolean);
+    if (new Set(chosen.map(f=>f.field_name)).size!==chosen.length)
+      throw Error('请为标题、链接、封面和备注分别设置独立字段。');
+    return {title,link,cover,note,src};
+  }
+  function failure(message,uncertain) {
+    const err=Error(message);
+    err.uncertain=!!uncertain;
+    return err;
+  }
+  // The host is fixed. Never forward credentials to a URL supplied in a share.
+  async function feishu(cfg,send) {
+    const root='https://open.feishu.cn/open-apis/';
+    let access;
+    async function call(stage,route,body,upload,create=false) {
+      let response;
+      try { response=await send(root+route,access,body,upload); } catch (_) {}
+      const status=response?.status, data=response?.data;
+      if (status>=200 && status<300 && data?.code===0) return data;
+      const code=Number.isInteger(data?.code) ? data.code : null;
+      const unclear=create && (!status || status>=500 || status===408 || (status<400 && (code===null || [1254002,1254030,1255040].includes(code))));
+      const hint=!status?'请检查网络。':!access?'请检查 App ID 和 App Secret。':
+        [1254003,1254004,1254040,1254041].includes(code)?'请检查数据表网址和授权。':
+        code===1254062?'请检查「来源平台」的单选项。':
+        status===403 || [99991672,1254302,1254301,91403,1061004].includes(code)?'请检查应用权限和数据表编辑权限。':
+        status===429?'请稍后再试。':'请检查字段类型及应用权限。';
+      throw failure('飞书'+stage+'失败'+(code?'（'+code+'）':status?'（HTTP '+status+'）':'')+'。'+hint,unclear);
+    }
+    access=(await call('登录','auth/v3/tenant_access_token/internal',{app_id:cfg.appId,app_secret:cfg.secret})).tenant_access_token;
+    if (typeof access!=='string'||!access) throw Error('未取得飞书访问凭证。');
+    let base=cfg.base;
+    if (cfg.wiki) {
+      let node;
+      try {node=(await call('读取知识库','wiki/v2/spaces/get_node?token='+encodeURIComponent(cfg.wiki))).data?.node;}
+      catch(_) {throw Error('无法读取飞书知识库节点，请开通 wiki:node:read 并授权该节点，或填写 app_token/table_id。');}
+      if (node?.obj_type!=='bitable'||!node.obj_token) throw Error('此知识库节点未关联多维表格。');
+      base=node.obj_token;
+    }
+    const path='bitable/v1/apps/'+encodeURIComponent(base)+'/tables/'+encodeURIComponent(cfg.table);
+    const all=[], pages=new Set();
+    let next='';
+    do {
+      const data=(await call('读取字段',path+'/fields?page_size=100'+(next?'&page_token='+encodeURIComponent(next):''))).data;
+      if (!Array.isArray(data?.items)) throw Error('无法读取飞书字段。');
+      all.push(...data.items);
+      if (!data.has_more) break;
+      next=data.page_token;
+      if (!next||pages.has(next)||pages.size>50) throw Error('飞书字段列表不完整。');
+      pages.add(next);
+    } while(next);
+    const f=schema(all);
+    async function create(d,cover,uuid) {
+      const warnings=[];
+      const fields={
+        [f.title.field_name]:d.title,
+        [f.link.field_name]:f.link.type===15 ? {link:d.url,text:d.url} : d.url
+      };
+      if (d.note.trim()) {
+        if (!f.note) throw Error('飞书缺少「topic & 备注」文本列。请添加后重试，或清空备注。');
+        fields[f.note.field_name]=d.note;
+      }
+      const v=source(f.src,d.url,warnings,false);
+      if (v) fields[sourceKey]=v;
+      if (cover) {
+        const parts={file_name:cover.name,parent_type:'bitable_image',parent_node:base,size:String(cover.size)};
+        const ret=await call('上传封面','drive/v1/medias/upload_all',null,{parts,cover});
+        if (!ret.data?.file_token) throw Error('飞书未返回附件编号，未创建记录。');
+        fields[f.cover.field_name]=[{file_token:ret.data.file_token}];
+      }
+      const ret=await call('新增记录',path+'/records?client_token='+encodeURIComponent(uuid),{fields},null,true);
+      const id=ret.data?.record?.record_id;
+      if (!id) throw failure('飞书未返回记录编号，请检查表格后再操作。',true);
+      const url=cfg.address.startsWith('https://') ? parseBase(cfg.address).address+'&record='+encodeURIComponent(id) : '';
+      return {id,url,warnings};
+    }
+    return {create,fields:f};
+  }
+  // Completed and ambiguous destinations are never posted a second time in this editor.
+  async function deliver(mode,state,write) {
+    const targets=modes[mode];
+    const todo=targets.filter(k=>!state[k]?.id&&!state[k]?.uncertain);
+    await Promise.all(todo.map(async k=>{
+      try { state[k]=await write(k); }
+      catch(e) { state[k]={error:e.message||'保存失败',uncertain:!!e.uncertain}; }
+    }));
+    const done=targets.filter(k=>state[k].id);
+    const unknown=targets.filter(k=>state[k].uncertain);
+    const retry=targets.filter(k=>!state[k].id&&!state[k].uncertain);
+    const info=targets.map(k=>{
+      const v=state[k];
+      return labels[k]+(v.id?' 已保存'+(v.warnings?.length?' · '+v.warnings.join(' '):''):
+        v.uncertain?' 结果未知，请先核对，勿重复保存。':' 未保存 · '+v.error);
+    });
+    return {done,unknown,retry,info:info.join('\n')};
+  }
+  return {modes,labels,sourceKey,platform,source,baseConfig,feishu,deliver,failure};
+})();
 
 // Keep post IDs as strings: TikTok's decimal IDs exceed JS integer precision.
 function tikTokTools() {
@@ -378,8 +537,9 @@ function rich(text) {
   return parts;
 }
 
-function pageBody(url, title, note, fileID) {
+function pageBody(url, title, note, fileID, sourceValue) {
   const properties = {[configData.fields.title]:{title:rich(title.trim())},[configData.fields.link]:{url}};
+  if (sourceValue) properties[PC.sourceKey]=sourceValue;
   if (note.trim()) properties['topic & 备注'] = {rich_text:rich(note)};
   if (fileID) properties[configData.fields.cover] = {files:[{name:FILE,type:'file_upload',file_upload:{id:fileID}}]};
   return {parent:{type:'data_source_id',data_source_id:configData.id},properties};
@@ -455,14 +615,21 @@ async function save(d,token) {
   if (!token) throw Error('离线预览不能写入 Notion。');
   const notes = d.note.trim();
   const title = d.title.trim();
+  const ds=await notion(token,'data_sources/'+configData.id);
+  if(!sameID(ds.id,configData.id)) throw Error('返回的数据源不匹配。');
+  configData.fields=resolveFields(ds.properties);
+  if (notes && ds.properties['topic & 备注']?.type!=='rich_text') throw Error('Notion 缺少「topic & 备注」文本列，请添加后重试，或清空备注。');
+  const warnings=[];
+  const sourceValue=PC.source(ds.properties[PC.sourceKey],d.url,warnings,true);
   let fileID=null;
+  d.notionCoverFailed=false;
   if (d.cover) {
     try { fileID=await uploadImage(token,d.cover); }
-    catch (_) { d.coverFailed=true; }
+    catch (_) { d.notionCoverFailed=true; }
   }
-  const page = await notion(token,'pages',pageBody(d.url,title,notes,fileID));
+  const page = await notion(token,'pages',pageBody(d.url,title,notes,fileID,sourceValue));
   // 一旦 Notion 返回页面 ID，只做只读核对。核对失败也不再次创建。
-  const result = {id:page.id,verified:false,detail:''};
+  const result = {id:page.id,warnings,verified:false,detail:''};
   if (!/^[0-9a-f-]{32,36}$/i.test(page.id)) {
     result.detail = '页面编号格式异常，请打开数据库确认。';
     return result;
@@ -477,6 +644,12 @@ async function save(d,token) {
     if (textValue((props[configData.fields.title] || {}).title) !== title) missing.push('标题');
     if (notes && textValue((props['topic & 备注'] || {}).rich_text) !== notes) missing.push('备注');
     if (fileID && !((props[configData.fields.cover] || {}).files || []).length) missing.push('封面图');
+    const platform=props[PC.sourceKey];
+    if (sourceValue?.select) {
+      const want=sourceValue.select;
+      if (want.id ? platform?.select?.id!==want.id : platform?.select?.name!==want.name) missing.push(PC.sourceKey);
+    }
+    if (sourceValue?.rich_text && textValue(platform?.rich_text)!==PC.platform(d.url)) missing.push(PC.sourceKey);
     result.verified = !missing.length;
     if (missing.length) result.detail = '请核对' + missing.join('、') + '。';
   } catch (e) { result.detail = safeMessage(e); }
@@ -506,35 +679,166 @@ function resolveFields(properties) {
   };
 }
 
-async function bind() {
-  const a = new Alert();
-  a.title = '绑定 Notion';
-  a.message = '请从「管理数据源」复制数据源 ID，并填写已连接该库的内部集成令牌。验证通过后保存在 Scriptable 钥匙串。';
-  a.addTextField('数据源 ID',configData?.id || '');
-  a.addSecureTextField('Notion 令牌', '');
+async function bindNotion() {
+  const a=new Alert();
+  a.title='绑定 Notion';
+  a.message='填写数据源 ID 和内部集成令牌。旧版已经绑定同一数据源，可留空令牌。';
+  a.addTextField('数据源 ID',configData?.id||'');
+  a.addSecureTextField('内部集成令牌','');
   a.addAction('验证并绑定');
   a.addCancelAction('取消');
-  if (await a.presentAlert() !== 0) return false;
-  const id = a.textFieldValue(0).trim();
-  const token = a.textFieldValue(1).trim().replace(/^Bearer\s+/i,'');
+  if (await a.presentAlert()!==0) return;
+  const id=a.textFieldValue(0).trim();
   if (!validID(id)) throw Error('请填写数据源 ID，不能使用数据库链接。');
-  if (!token || /\s/.test(token)) throw Error('请输入有效的 Notion 令牌。');
-  const ds = await notion(token, 'data_sources/' + id);
+  let token=a.textFieldValue(1).trim().replace(/^Bearer\s+/i,'');
+  if (!token&&sameID(id,configData?.id)) token=configData.token;
+  if (!token) {
+    // Private 0.4 used a key scoped to the user's data source.
+    const legacy='PostClip.iOS.'+id.replace(/-/g,'').toLowerCase().replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,'$1-$2-$3-$4-$5');
+    if (Keychain.contains(legacy)) token=Keychain.get(legacy);
+  }
+  if (!token||/\s/.test(token)) throw Error('没有找到该数据源的旧令牌，请输入 Notion 令牌。');
+  const ds=await notion(token,'data_sources/'+id);
   if (!sameID(ds.id,id)) throw Error('返回的数据源不匹配，未更改绑定。');
   const fields=resolveFields(ds.properties);
-  if (ds.properties['topic & 备注']?.type !== 'rich_text') throw Error('请在目标库中添加文本列「topic & 备注」后再绑定。');
-  const data={id,token,fields};
-  Keychain.set(KEY,JSON.stringify(data));
-  configData=data;
+  return {id,token,fields};
+}
+
+async function sendFeishu(url,access,body,upload) {
+  const req=new Request(url);
+  req.method=body||upload?'POST':'GET';
+  req.timeoutInterval=16;
+  req.onRedirect=()=>null;
+  const headers=access?{Authorization:'Bearer '+access}:{};
+  if (body) {
+    headers['Content-Type']='application/json';
+    req.body=JSON.stringify(body);
+  }
+  req.headers=headers;
+  if (upload) {
+    for (const [k,v] of Object.entries(upload.parts)) req.addParameterToMultipart(k,v);
+    req.addFileDataToMultipart(upload.cover.file,'image/jpeg','file',FILE);
+  }
+  let data;
+  try {data=JSON.parse(await req.loadString());} catch (_) {}
+  return {status:req.response?.statusCode,data};
+}
+async function bindFeishu() {
+  const a=new Alert();
+  a.title='绑定飞书多维表格';
+  a.message='使用有表格编辑权限的自建应用。请粘贴含 table=tbl… 的 /base/ 或 /wiki/ 网址，或填写 app_token/table_id。';
+  a.addTextField('数据表网址',feishuConfig?.address||'');
+  a.addTextField('App ID',feishuConfig?.appId||'');
+  a.addSecureTextField(feishuConfig?'App Secret（留空沿用）':'App Secret','');
+  a.addAction('验证并绑定');
+  a.addCancelAction('取消');
+  if (await a.presentAlert()!==0) return;
+  const id=a.textFieldValue(1).trim();
+  const f=PC.baseConfig(a.textFieldValue(0),id,a.textFieldValue(2)||(id===feishuConfig?.appId?feishuConfig.secret:''));
+  await PC.feishu(f,sendFeishu);
+  return f;
+}
+async function configure(rebind=false) {
+  const a=new Alert();
+  a.title=rebind?'重新绑定':'保存位置';
+  a.message='设置仅保存在 Scriptable 钥匙串。切换位置时可沿用原绑定。';
+  a.addAction('仅 Notion');
+  a.addAction('仅飞书多维表格');
+  a.addAction('同时保存到 Notion 和飞书');
+  a.addCancelAction('取消');
+  const next=['notion','feishu','both'][await a.presentAlert()];
+  if (!next) return false;
+  let n=configData,f=feishuConfig;
+  if (next!=='feishu'&&(rebind||!n)) {
+    n=await bindNotion();
+    if (!n) return false;
+  }
+  if (next!=='notion'&&(rebind||!f)) {
+    f=await bindFeishu();
+    if (!f) return false;
+  }
+  Keychain.set(KEY,JSON.stringify({mode:next,notion:n,feishu:f}));
+  configData=n;feishuConfig=f;mode=next;
   return true;
+}
+
+function loadSettings() {
+  const key=Keychain.contains(KEY)?KEY:'PostClip.iOS.binding.v1';
+  if (!Keychain.contains(key)) return;
+  try {
+    const old=JSON.parse(Keychain.get(key));
+    if (old===null) return;
+    const data=key===KEY?old:{mode:'notion',notion:old};
+    const n=data.notion,f=data.feishu;
+    if (validID(n?.id)&&n.token&&n.fields?.title&&n.fields?.link&&n.fields?.cover) configData=n;
+    if (f?.address&&f.appId&&f.secret) feishuConfig=PC.baseConfig(f.address,f.appId,f.secret);
+    if (PC.modes[data.mode]?.every(k=>k==='notion'?configData:feishuConfig)) mode=data.mode;
+  } catch (_) { mode=null; }
+}
+
+async function saveFeishu(d,uuid) {
+  const session=await PC.feishu(feishuConfig,sendFeishu);
+  let cover=null;
+  if (d.cover) {
+    const file=Data.fromJPEG(d.cover);
+    if (!file) throw Error('无法转换封面。');
+    const encoded=file.toBase64String().replace(/\s/g,'');
+    const size=encoded.length*3/4-(encoded.endsWith('==')?2:encoded.endsWith('=')?1:0);
+    cover={file,name:FILE,size};
+  }
+  const r=await session.create(d,cover,uuid);
+  if(d.coverFailed) r.warnings.push('封面下载失败，本次未附封面。');
+  return r;
+}
+
+async function sendDraft(d) {
+  const state={};
+  const uuid=mode==='notion'?null:UUID.string().toLowerCase();
+  for (;;) {
+    const result=await PC.deliver(mode,state,async k=>{
+      if (k==='feishu') return saveFeishu(d,uuid);
+      const saved=await save(d,configData.token);
+      if (!saved.verified) saved.warnings.push(saved.detail);
+      if (d.notionCoverFailed||d.coverFailed) saved.warnings.push('本次未附封面。');
+      return saved;
+    });
+    if (!result.retry.length&&!result.unknown.length) {
+      if (mode==='notion'&&!state.notion.verified) {
+        const r=new Alert();
+        r.title='卡片已创建，请勿重复保存';
+        r.message=state.notion.warnings.join('\n');
+        if (state.notion.url) r.addAction('复制卡片链接');
+        r.addCancelAction('完成');
+        if (await r.presentAlert()===0&&state.notion.url) Pasteboard.copyString(state.notion.url);
+      } else if (result.done.some(k=>state[k].warnings?.length)) {
+        await message('已保存，请注意',result.info);
+      }
+      if (args.shortcutParameter && typeof Script.setShortcutOutput==='function') Script.setShortcutOutput('已保存到 '+PC.labels[mode]);
+      return true;
+    }
+    const partial=result.done.length||result.unknown.length;
+    const warn=new Alert();
+    warn.title=result.unknown.length?'保存结果未知':result.done.length?'部分保存成功':'未保存';
+    warn.message=result.info;
+    if (result.retry.length) warn.addAction(partial?'仅重试'+PC.labels[result.retry[0]]:'返回编辑');
+    warn.addAction('复制内容');
+    warn.addCancelAction('关闭');
+    const op=await warn.presentAlert();
+    if(op===0&&result.retry.length) {
+      if(partial) continue;
+      return false;
+    }
+    if(op>=0) Pasteboard.copyString(summary(d));
+    return true;
+  }
 }
 
 function summary(d) {
   return [d.title,d.note,d.url].filter(Boolean).join('\n\n');
 }
 
-async function showEditor(item,token,sharedImage) {
-  const meta = token ? (item.tt ? await readTikTok(item) : await readPublic(item)) : {};
+async function showEditor(item,live,sharedImage) {
+  const meta = live ? (item.tt ? await readTikTok(item) : await readPublic(item)) : {};
   const source=meta.item || item;
   const title=item.tt ? TT.title({...source,shared:item.shared},meta) : makeTitle(item,meta);
   const d = {title,note:'',url:source.url,cover:null,coverFailed:false};
@@ -543,16 +847,16 @@ async function showEditor(item,token,sharedImage) {
   }
   for (;;) {
     const a = new Alert();
-    a.title = token ? '收藏到 Notion' : '离线预览';
-    a.message = !token ? '示例内容，不会写入 Notion。' :
+    a.title = live ? '收藏到 '+PC.labels[mode] : '离线预览';
+    a.message = !live ? '示例内容，不会写入数据。' :
       (d.cover || meta.image) ? '已识别封面' : '未取得封面，将无图保存。';
     // 原生弹窗默认选中第一个输入框，先放备注。
     a.addTextField('topic & 备注（可选）',d.note);
     a.addTextField('标题',d.title);
-    a.addAction(token ? '保存' : '完成');
+    a.addAction(live ? '保存' : '完成');
     a.addCancelAction('取消');
     const choice=await a.presentAlert();
-    if (choice!==0 || !token) return;
+    if (choice!==0 || !live) return;
     d.note=a.textFieldValue(0);
     d.title=a.textFieldValue(1).trim();
     if (!d.title || d.title.length>1800 || d.note.length>12000) {
@@ -563,33 +867,7 @@ async function showEditor(item,token,sharedImage) {
       d.cover=await fetchCover(meta.image,item.tt ? TT.cover : coverURL);
       d.coverFailed=!d.cover;
     }
-    let result;
-    try { result=await save(d,token); }
-    catch (e) {
-      const warn = new Alert();
-      warn.title = e.uncertain ? '保存结果未知' : '未保存';
-      warn.message = safeMessage(e) + (e.uncertain ? '\n请先检查 Notion，避免重复收藏。' : '');
-      if (!e.uncertain) warn.addAction('返回编辑');
-      warn.addAction('复制内容');
-      warn.addCancelAction('关闭');
-      const op=await warn.presentAlert();
-      if (!e.uncertain && op===0) continue;
-      if (op>=0) Pasteboard.copyString(summary(d));
-      return;
-    }
-    if (!result.verified) {
-      const r=new Alert();
-      r.title='卡片已创建，请勿重复保存';
-      r.message=result.detail + (d.coverFailed ? '\n本次未附封面。':'');
-      if (result.url) r.addAction('复制卡片链接');
-      r.addCancelAction('完成');
-      if (await r.presentAlert()===0 && result.url) Pasteboard.copyString(result.url);
-    } else if (d.coverFailed) {
-      await message('已保存，未附封面','图片下载或上传失败。标题、链接和填写的备注已核对。');
-    } else if (args.shortcutParameter && typeof Script.setShortcutOutput==='function') {
-      Script.setShortcutOutput('已保存到 Notion');
-    }
-    return;
+    if (await sendDraft(d)) return;
   }
 }
 
@@ -611,54 +889,57 @@ async function main() {
   const parts = [].concat(args.urls || [], args.plainTexts || [], param || []).filter(v => typeof v === 'string' && v.trim());
   const image = (args.images || [])[0];
   let item = parseShare(parts);
-  if (Keychain.contains(KEY)) {
-    try {
-      const data=JSON.parse(Keychain.get(KEY));
-      if (validID(data?.id) && typeof data.token==='string' && data.token && data.fields?.title && data.fields?.link && data.fields?.cover) configData=data;
-    } catch (_) { /* Unreadable settings can be replaced through first-run binding. */ }
-  }
-  const bound=!!configData;
-  if (!item && (parts.length || image || config.runsInActionExtension)) {
-    item = await manualLink();
+  loadSettings();
+  if (!item&&(parts.length||image||config.runsInActionExtension)) {
+    item=await manualLink();
     if (!item) return;
   }
   if (!item) {
     const home=new Alert();
     home.title=APP;
-    home.message=bound ? '已绑定 Notion' : '绑定后，从 Instagram 或 TikTok 的系统分享菜单收藏。';
-    home.addAction(bound ? '粘贴链接收藏' : '绑定 Notion');
-    home.addAction(bound ? '设置' : '离线预览');
+    home.message=mode?'保存到 '+PC.labels[mode]:'设置后可直接从 Instagram 或 TikTok 的分享菜单收藏。';
+    home.addAction(mode?'粘贴链接收藏':'设置保存位置');
+    home.addAction(mode?'设置':'离线预览');
     home.addCancelAction('取消');
     const op=await home.presentAlert();
     if (op<0) return;
     if (op===1) {
-      if (bound) {
+      if (mode) {
         const settings=new Alert();
-        settings.title=APP;
-        settings.addAction('离线预览');
+        settings.title='保存到 '+PC.labels[mode];
+        settings.addAction('切换保存位置');
         settings.addAction('重新绑定');
-        settings.addDestructiveAction('解除本机绑定');
+        settings.addAction('离线预览');
+        settings.addDestructiveAction('清除本版绑定');
         settings.addCancelAction('取消');
         const s=await settings.presentAlert();
         if (s<0) return;
-        if (s===1) { if (await bind()) await message('已更新绑定','已连接 Notion。'); return; }
-        if (s===2) { Keychain.remove(KEY); return; }
+        if (s===0||s===1) {
+          if (await configure(s===1)) await message('设置已保存','将保存到 '+PC.labels[mode]+'。');
+          return;
+        }
+        if (s===3) {
+          const clear=new Alert();
+          clear.title='清除 PostClip 0.5 的绑定？';
+          clear.message='保留旧版脚本的设置和已收藏的内容。';
+          clear.addDestructiveAction('清除');
+          clear.addCancelAction('取消');
+          if(await clear.presentAlert()===0) Keychain.set(KEY,'null');
+          return;
+        }
       }
-      return await showEditor(parseShare(['一个镜头讲完一个故事',IG+'/demo.creator/reel/Example/']),null,null);
+      return await showEditor(parseShare(['一个镜头讲完一个故事',IG+'/demo.creator/reel/Example/']),false,null);
     }
-    if (!bound) {
-      if (await bind()) await message('已绑定 Notion','可以从 Instagram 或 TikTok 的分享菜单运行 '+APP+'。');
+    if (!mode) {
+      if (await configure()) await message('已绑定','将保存到 '+PC.labels[mode]+'。可从 Instagram 或 TikTok 的分享菜单运行 '+APP+'。');
       return;
     }
     item=await manualLink();
     if (!item) return;
   }
-  if (!configData && !(await bind())) return;
-  const token=configData.token;
-  if (!token) throw Error('请先绑定 Notion。');
-  await showEditor(item,token,image);
+  if (!mode&&!(await configure())) return;
+  await showEditor(item,true,image);
 }
-
 try { await main(); }
-catch (err) { await message(APP + ' · 未完成',safeMessage(err)); }
+catch (err) { await message(APP+' · 未完成',safeMessage(err)); }
 Script.complete();

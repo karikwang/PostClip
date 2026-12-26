@@ -1,40 +1,65 @@
 <!doctype html>
 <html lang="zh-CN">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PostClip 安装与使用</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PostClip · 安装与使用</title>
 <style>
-  * { box-sizing: border-box }
-  body { max-width: 44rem; padding: 0 1.4rem; margin: 2.6rem auto; color: #18342c; font: 1rem/1.75 system-ui, sans-serif }
-  h1, h2 { line-height: 1.3 }
-  h2 { margin-top: 2rem; font-size: 1.25rem }
-  ol { padding-left: 1.5rem }
-  li { margin: .6rem 0 }
-  a { color: #205a48 }
-  code { overflow-wrap: anywhere }
+  *{box-sizing:border-box}
+  body{color:#19392e;background:#f4f6f3;font:16px/1.75 system-ui,sans-serif;margin:0;padding:clamp(14px,4vw,48px)}
+  main{max-width:820px;margin:auto;background:white;border:1px solid #dce4df;border-radius:16px;padding:clamp(18px,5vw,54px)}
+  h1,h2{line-height:1.35;letter-spacing:-.025em}
+  h1{font-size:30px;margin:4px 0 10px}
+  h2{font-size:21px;margin:32px 0 8px;border-top:1px solid #e3ebe6;padding-top:22px}
+  nav,small{font-size:14px;color:#597568} nav a{display:inline-block;margin-right:1em}
+  ol{padding-left:1.4em} li{margin:6px 0} a{color:#175b46;text-underline-offset:3px}
+  table{width:100%;border-collapse:collapse;font-size:15px;text-align:left} th,td{padding:8px;border-bottom:1px solid #dce4df}
+  th{background:#f4f6f3} code{overflow-wrap:anywhere;font-size:.95em;color:#265442}
+  aside{padding:10px 16px;border-left:3px solid #37795a;background:#f4f8f5}
 </style>
-<main>
-  <h1>PostClip 安装与使用</h1>
-  <p>用桌面版 Chrome 或 Brave 打开 Instagram 或 TikTok 的单条帖子，点扩展即可预览标题和封面，并保存到你自己的 Notion 数据库。</p>
-  <h2>安装扩展</h2>
-  <ol>
-    <li>解压 ZIP，把含有 <code>manifest.json</code> 的 <strong>PostClip</strong> 文件夹放到长期保留的位置。</li>
-    <li>在 Chrome 地址栏打开 <code>chrome://extensions</code>，或在 Brave 打开 <code>brave://extensions</code>，开启「开发者模式」。</li>
-    <li>点「加载已解压的扩展程序」，选择上面的 PostClip 文件夹。可以从工具栏的扩展菜单固定「网页收藏到 Notion」。</li>
-  </ol>
-  <p><strong>更新旧版</strong>时，把新文件覆盖到原先加载的 PostClip 文件夹，再到扩展管理页点「重新加载 ↻」。沿用原文件夹可以保留数据库绑定。</p>
-  <h2>首次绑定自己的 Notion</h2>
-  <ol>
-    <li>在准备收藏帖子的数据库中，保留标题列，再准备一列「URL」和一列「文件与媒体」。当同一类型有多列时，请将目标列分别命名为「帖子链接」和「封面图」。旧版使用的「Instagram 链接」和「封面」也可识别。</li>
-    <li>在自己的工作区创建内部集成，开启读取内容和插入内容权限，复制集成令牌。创建内部集成需要相应的工作区管理权限。<a href="https://www.notion.so/my-integrations">Notion 集成管理</a></li>
-    <li>打开目标数据库，通过页面右上角「•••」的「连接」添加刚创建的集成。在数据库设置的「管理数据源」中，点目标数据源旁的「•••」，选择「复制数据源 ID」。<a href="https://developers.notion.com/guides/get-started/upgrade-guide-2025-09-03">Notion 数据源说明</a></li>
-    <li>打开一条 Instagram 或 TikTok 帖子，点 PostClip，在「绑定 Notion 数据库」里填写自己的令牌和数据源 ID，点「验证并绑定」。绑定信息保存在这个浏览器的扩展存储中，令牌用于向 Notion 发起请求。</li>
-  </ol>
-  <h2>收藏一条帖子</h2>
-  <p>打开 TikTok 视频、图文帖或 Instagram 帖子、Reel 的独立链接，点 PostClip。你可以修改标题，在「topic &amp; 备注」里写下分析，按回车换行。确认封面后，点右上角的「保存到 Notion」。</p>
-  <p>在 TikTok 信息流里，建议先点开单条作品。如果无法确定当前视频，请打开它的分享链接再点扩展。扩展会尝试读取原帖封面，能识别到当前画面时也可以在「封面」下拉菜单选择截图。没有封面时可以选择「不保存封面」。</p>
-  <p>备注会保存到数据库中名为「topic &amp; 备注」的文本列。已有这列就可以直接使用，无需重新绑定。留空时，插件会照常收藏，即使数据库没有这列也能保存。</p>
-  <p>浏览器首次询问图片站点权限时，允许读取该站点即可上传封面。保存成功后，点「打开卡片」查看结果。</p>
-  <p>若想在 Notion 画廊看到缩略图，请在视图设置的「布局 → 卡片预览」中选择刚才绑定的文件属性。遇到 404 时，检查目标数据库是否已授权给该集成，并从「管理数据源」重新复制 ID。</p>
-</main>
-</html>
+</head>
+<body><main>
+<small>POSTCLIP　/　浏览器 1.5.0　·　iPhone 0.5</small>
+<h1>看到好帖，顺手写下分析</h1>
+<p>收藏 Instagram 帖子、Reel 或 TikTok 视频、图文时，PostClip 会尝试提取账号和正文、获取封面、识别来源。设置一次保存位置，之后点一次「保存」即可写入 Notion、飞书多维表格或两边。</p>
+<nav><a href="#install">安装与更新</a><a href="#fields">准备字段</a><a href="#feishu">飞书绑定</a><a href="#notion">Notion 绑定</a><a href="#check">保存与排查</a></nav>
+<h2 id="install">安装与更新</h2>
+<p><strong>Chrome / Brave</strong></p>
+<ol>
+<li>解压 ZIP，保留整个 <code>PostClip</code> 文件夹，包括新增的 <code>targets.js</code>。首次安装时在 <code>chrome://extensions</code> 或 <code>brave://extensions</code> 开启「开发者模式」，点击「加载已解压的扩展程序」，选中含 <code>manifest.json</code> 的文件夹。</li>
+<li>从 1.4.0 升级时，把新文件覆盖到原来加载的文件夹，点「重新加载」即可沿用 Notion 绑定。想独立试用也可以加载新文件夹，需另行绑定。</li>
+<li>打开单条帖子，点工具栏的「PostClip · 网页收藏」。在页面底部展开「保存位置与绑定」，选择目标，填好对应凭证后点「验证并保存设置」。更改设置后请重新打开其他已打开的收藏页。</li>
+</ol>
+<p><strong>iPhone</strong></p>
+<ol>
+<li>用 <a href="https://scriptable.app/" target="_blank" rel="noreferrer">Scriptable</a> 打开 <code>PostClip-0.5.scriptable</code> 并添加。打开脚本，选择「设置保存位置」。已绑定时点「设置 → 切换保存位置」。</li>
+<li>公开版 0.4 的 Notion 绑定会自动读取。早期按个人库绑定的版本首次使用时，填入原数据源 ID，令牌先留空。若未找到旧令牌，再填写自己的令牌。</li>
+<li>从 Instagram 或 TikTok 点分享，进入 iOS 系统分享菜单，选择「Run Script → PostClip 0.5」。先输入备注，也可直接保存。未传入链接时，在 Scriptable 内选择「粘贴链接收藏」。</li>
+</ol>
+<h2 id="fields">准备字段</h2>
+<table>
+<thead><tr><th>字段名</th><th>Notion</th><th>飞书多维表格</th></tr></thead>
+<tbody>
+<tr><td>Username&amp;标题</td><td>标题</td><td>文本，也可命名为「标题」</td></tr>
+<tr><td>帖子链接</td><td>URL</td><td>超链接或文本</td></tr>
+<tr><td>封面图</td><td>文件与媒体</td><td>附件</td></tr>
+<tr><td>topic &amp; 备注</td><td>文本</td><td>文本</td></tr>
+<tr><td>来源平台</td><td>单选或文本</td><td>单选或文本</td></tr>
+</tbody></table>
+<p>「来源平台」用单选时，先添加 <code>Instagram</code> 和 <code>TikTok</code>。扩展和脚本会按链接匹配现有选项，其他网站留空。没有这列也能保存。缺少对应选项时，会提示该列留空。此功能只处理新收藏，不会改动历史记录。没有备注列时可以留空备注。</p>
+<h2 id="feishu">绑定飞书多维表格</h2>
+<ol>
+<li>在<a href="https://open.feishu.cn/app" target="_blank" rel="noreferrer">飞书开发者后台</a>创建企业自建应用，在「凭证与基础信息」中找到 App ID 和 App Secret。</li>
+<li>在应用权限管理中申请获取字段信息 <code>base:field:read</code>、新增记录 <code>base:record:create</code>、上传图片和文件到云文档 <code>docs:document.media:upload</code>。使用知识库链接时还需要查看知识库节点 <code>wiki:node:read</code>。按工作区要求发布应用版本并完成审批。</li>
+<li>打开目标多维表格，在右上角「…」里找到「添加文档应用」，添加此应用并授予目标表的编辑权限。使用高级权限时，还要确认应用能读取字段、新增记录和写入附件。知识库链接需有节点访问权限。</li>
+<li>进入要保存的具体数据表，在浏览器地址栏复制带有 <code>table=tbl…</code> 的完整网址。支持 <code>/base/</code> 和 <code>/wiki/</code>。也可以直接填写 <code>app_token/table_id</code>，其中 app_token 是多维表格标识，不是 App ID。不要粘贴邀请链接或表单链接。</li>
+<li>在 PostClip 的保存位置设置中选「仅飞书多维表格」或「同时保存到 Notion 和飞书」，填写网址、App ID 和 App Secret。绑定时只验证身份和读取字段，首次保存时才实际上传附件、写入记录。</li>
+</ol>
+<aside>请只在自己信任的设备上填写凭证。浏览器在本地扩展存储中保存密钥，iPhone 使用 Scriptable 钥匙串。不要把密钥放进分享链接、脚本或截图。两端各自设置一次。</aside>
+<h2 id="notion">绑定 Notion</h2>
+<p>在 <a href="https://www.notion.so/my-integrations" target="_blank" rel="noreferrer">Notion 集成管理</a>创建内部集成，开启读取和插入内容权限。在目标数据库「… → 连接」里添加该集成，从「管理数据源」中复制数据源 ID。填写 ID 和集成令牌。选择双写时，需分别完成两边的绑定。</p>
+<h2 id="check">保存与排查</h2>
+<p>优先打开单条作品再收藏。浏览器第一次获取原图时可能会询问图片站点读取权限。访问受限时可能无法取得封面。iPhone 可无图收藏，浏览器里的 TikTok 帖子也可选「不保存封面」。</p>
+<p>双写会分别上传同一张封面、分别创建记录。请留意保存结果。在同一张表单内点「仅重试…」，已成功的一边不会再次写入。若显示「结果未知」，先检查对应的库。重新分享或重新打开帖子会开始一次新的收藏。</p>
+<p>绑定成功但写入失败时，请先确认数据表权限和字段类型。飞书如能读取字段但无法上传封面，请检查素材上传权限及应用对目标表的编辑权限。</p>
+</main></body></html>
