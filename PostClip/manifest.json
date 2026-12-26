@@ -1,6 +1,6 @@
 {
-  "manifest_version":3,"name":"网页收藏到 Notion","version":"1.3.1",
-  "description":"从当前网页选取标题和封面，写下分析和备注，一起保存到 Notion 数据库。",
+  "manifest_version":3,"name":"网页收藏到 Notion","version":"1.4.0",
+  "description":"收藏 Instagram、TikTok 和普通网页，连同标题、封面和备注保存到 Notion。",
   "action":{"default_title":"收藏到 Notion"},
   "background":{"service_worker":"worker.js"},
   "permissions":["activeTab","scripting","storage"],

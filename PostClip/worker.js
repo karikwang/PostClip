@@ -159,7 +159,9 @@ async function visibleCover(tab, crop) {
 chrome.action.onClicked.addListener(async tab => {
   let draft;
   try {
-    const [entry] = await chrome.scripting.executeScript({target:{tabId:tab.id},func:inspectPage});
+    const tt = /^https:\/\/(?:(?:www|vm|vt|m)\.)?tiktok\.com(?:\/|$)/i.test(tab.url || '');
+    const inspector = tt ? {files:['tiktok.js']} : {func:inspectPage};
+    const [entry] = await chrome.scripting.executeScript({target:{tabId:tab.id},...inspector});
     draft = entry.result;
     if (draft.crop) {
       try { draft.frame = await visibleCover(tab,draft.crop); } catch { /* Keep URL candidates. */ }

@@ -42,7 +42,7 @@ async function api(c,path,method='GET',body) {
 }
 function update(){
   el('notes').readOnly=saving || !!draft?.saved;
-  el('save').disabled=saving || !(config && draft?.url && !draft.saved && (el('file').files[0]||el('choice').value));
+  el('save').disabled=saving || !(config && draft?.url && !draft.saved && (draft.tiktok||el('file').files[0]||el('choice').value));
 }
 function preview(){
   if(localURL) URL.revokeObjectURL(localURL);
@@ -55,12 +55,27 @@ function preview(){
   if(url) {
     if(!draft?.saved && !saving) el('status').textContent='';
     el('preview').src=url;
-  } else el('preview').removeAttribute('src');
+  } else {
+    el('preview').removeAttribute('src');
+    if (draft?.tiktok && !saving && !draft.saved) el('status').textContent='将只保存标题、帖子链接和填写的备注。';
+  }
   update();
 }
 el('file').onchange=preview;
 el('choice').onchange=()=>{el('file').value='';preview();};
 el('preview').onerror=()=>{
+  if (draft?.tiktok && !saving && !draft.saved && !localURL) {
+    if (draft.frame && el('choice').value!==draft.frame) {
+      el('choice').value=draft.frame;
+      preview();
+      el('status').textContent='原封面不可用，已切换到当前画面。';
+    } else {
+      el('choice').value='';
+      preview();
+      el('status').textContent='封面不可用，可直接保存或选择本地图片。';
+    }
+    return;
+  }
   if(!saving && !draft?.saved) el('status').textContent='图片无法预览，请回到帖子重新读取封面，或选择本地图片。';
 };
 el('bind').onclick=async()=>{
@@ -70,8 +85,8 @@ el('bind').onclick=async()=>{
     const ds=await api(c,'/data_sources/'+c.id);
     const props=Object.values(ds.properties);
     const find=(type,name)=>props.find(p=>p.type===type&&p.name===name)|| (props.filter(p=>p.type===type).length===1 && props.find(p=>p.type===type));
-    const title=find('title'),link=find('url','Instagram 链接'),image=find('files','封面');
-    if(!title||!link||!image) throw Error('请添加 URL 属性「Instagram 链接」和文件与媒体属性「封面」，再点验证。');
+    const title=find('title'),link=find('url','帖子链接')||find('url','Instagram 链接'),image=find('files','封面图')||find('files','封面');
+    if(!title||!link||!image) throw Error('请检查 URL 属性「帖子链接」和文件与媒体属性「封面图」，再点验证。');
     Object.assign(c,{title:title.id,link:link.id,image:image.id,name:ds.title.map(t=>t.plain_text).join('')});
     await chrome.storage.local.set({config:c});
     config=c;el('token').value='';el('binding').textContent='已绑定 '+c.name;update();
@@ -94,11 +109,7 @@ function noteProperties(notes) {
   if (rich_text.length > 100) throw Error('备注过长，请缩短后再保存。');
   return {[notesProperty]:{rich_text}};
 }
-async function save(){
-  const c=config,title=el('title').value.trim();
-  if(!title) throw Error('请填写标题。');
-  const notes=el('notes').value;
-  const properties=noteProperties(notes);
+async function uploadCover(c){
   let blob=el('file').files[0];
   if(!blob && draft.frame && el('choice').value===draft.frame) {
     blob=await (await fetch(draft.frame)).blob();
@@ -118,9 +129,22 @@ async function save(){
   const form=new FormData();form.append('file',blob,filename);
   const sent=await api(c,'/file_uploads/'+upload.id+'/send','POST',form);
   if(sent.status!=='uploaded')throw Error('图片尚未上传完成。');
+  return {files:[{name:filename,type:'file_upload',file_upload:{id:upload.id}}]};
+}
+async function save(){
+  const c=config,title=el('title').value.trim();
+  if(!title) throw Error('请填写标题。');
+  const notes=el('notes').value;
+  const properties=noteProperties(notes);
+  if (el('file').files[0] || el('choice').value) {
+    try { properties[c.image]=await uploadCover(c); }
+    catch(e){
+      if (draft.tiktok) throw Error(e.message+' 也可以从封面下拉菜单选择「不保存封面」后再保存。');
+      throw e;
+    }
+  } else if (!draft.tiktok) throw Error('请选择封面。');
   const page=await api(c,'/pages','POST',{parent:{type:'data_source_id',data_source_id:c.id},properties:{
     [c.title]:{title:[{text:{content:title}}]},[c.link]:{url:draft.url},
-    [c.image]:{files:[{name:filename,type:'file_upload',file_upload:{id:upload.id}}]},
     ...properties
   }});
   draft.notes=notes;
@@ -142,9 +166,14 @@ async function init(){
   if(!draft?.url){el('status').textContent=draft?.error||'请回到原网页重新点扩展。';return;}
   el('source').textContent=el('source').title=draft.url;el('title').value=defaultTitle(draft).slice(0,1800);
   el('notes').value=draft.notes||'';
-  if(draft.frame) el('choice').add(new Option('当前可见画面（截图）',draft.frame));
-  draft.urls.forEach((url,i)=>el('choice').add(new Option(draft.reel ? 'Instagram Reel 封面' : '候选图片 '+(i+1),url)));
-  if(!draft.frame && !draft.urls.length)el('status').textContent=draft.reel
+  const addFrame=()=>{if(draft.frame) el('choice').add(new Option('当前可见画面（截图）',draft.frame));};
+  if(!draft.tiktok) addFrame();
+  draft.urls.forEach((url,i)=>el('choice').add(new Option(draft.tiktok ? (i ? 'TikTok 备选图片' : 'TikTok 封面') : draft.reel ? 'Instagram Reel 封面' : '候选图片 '+(i+1),url)));
+  if(draft.tiktok) {
+    addFrame();
+    el('choice').add(new Option('不保存封面',''));
+  }
+  if(!draft.tiktok && !draft.frame && !draft.urls.length)el('status').textContent=draft.reel
     ? 'Instagram 未返回这条 Reel 的封面。可重新打开帖子后再试，或选择本地封面。'
     : '当前页面没有可用的候选图片，请选本地封面。';
   preview();if(draft.saved)showSaved();
